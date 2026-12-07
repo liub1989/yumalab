@@ -99,11 +99,11 @@ The chart’s trailing five-epoch mean is a display option. Policy evaluates the
 
 ## Safety frontier
 
-For each of eight κ values (0.30 through 0.65 in steps of 0.05) and six extra reveal lags (0 through 5), replay the active scenario over the first `min(epochs, 60)` epochs. The honest reference uses the vulnerable κ exactly as in the lab. Each lag fixes the submitted rows and their order statistics. Each κ independently sets the clipping thresholds, and each cell advances its own bond history from zero. Scenarios without copying validators are invariant to lag.
+For each of eight κ values (0.30 through 0.65 in steps of 0.05) and six extra reveal lags (0 through 5), replay each selected scenario over the first `min(epochs, 60)` epochs. The honest reference uses that scenario’s vulnerable κ exactly as in the lab. Each lag fixes the submitted rows and their order statistics. Each κ independently sets the clipping thresholds, and each cell advances its own bond history from zero. Scenarios without copying validators are invariant to lag.
 
 `copierAdvantage` is the mean of defined epoch ratios used by the policy. `worstCopierAdvantage` is the largest defined epoch ratio. Both are null for scenarios without a copier or stale observer. `attackerCapture` and `honestMinerRetention` use the full-run aggregations above. The same inclusive policy evaluator supplies each cell’s checks and verdict. The grid exports unrounded numbers. Displayed tooltips round ratios to two decimals and percentages to one.
 
-Among passing cells, minimize lag first and then the absolute distance of κ from 0.50. A remaining tie goes to the smaller κ. This point is Pareto-optimal in those two friction costs because no passing cell can improve one without worsening the other. An empty feasible set yields a null recommendation. A passing cell describes compliance for the active scenario, seed, horizon and policy.
+In combined mode all five scenarios use the same candidate configuration and policy. Each cell counts the scenarios passing all applicable checks. A combined PASS requires five out of five. The JSON retains the checks and metrics by scenario. Among combined passing cells, minimize lag first and then maximize κ, the fraction of stake required to support a weight. For a single scenario minimize lag first, then the absolute distance of κ from 0.50, breaking any remaining tie with the smaller κ. An empty feasible set yields a null recommendation in either mode. A passing cell describes compliance for the selected workloads, seed, horizon and policy.
 
 ## Snapshot replay
 

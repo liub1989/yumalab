@@ -182,15 +182,19 @@ export function prepareWeights(rawStake: number[], rawWeights: Matrix) {
   return { stake: normalize(rawStake), rawStake, total: sum(rawStake), weights, columns }
 }
 
-export function scoreEpoch(frame: ReturnType<typeof prepareWeights>, kappa: number) {
+export function scoreEpoch(
+  frame: ReturnType<typeof prepareWeights>,
+  kappa: number,
+  reuse?: { clipped: Matrix; delta: Matrix },
+) {
   const { stake, weights } = frame
   const m = stake.length,
     n = frame.columns.length
   const threshold = frame.columns.map(({ values, order }) =>
     supportedWeight(values, frame.rawStake, order, kappa * frame.total),
   )
-  const clipped = matrix(m, n),
-    delta = matrix(m, n),
+  const clipped = reuse?.clipped ?? matrix(m, n),
+    delta = reuse?.delta ?? matrix(m, n),
     rank = zeros(n)
   for (let i = 0; i < m; i++) {
     for (let j = 0; j < n; j++) {
@@ -203,17 +207,21 @@ export function scoreEpoch(frame: ReturnType<typeof prepareWeights>, kappa: numb
   return { stake, threshold, clipped, delta, rank, incentive: normalize(rank) }
 }
 
+// Passing the prior result lets a fixed-size replay overwrite its matrices for the next epoch.
+// Passing only the prior state keeps it intact for callers that retain epoch history.
 export function advanceBonds(
   scores: ReturnType<typeof scoreEpoch>,
   c: Config,
-  previous?: Matrix,
+  prior?: Matrix | { state: Matrix; bonds: Matrix },
   reset: number[] = [],
   alpha?: Matrix,
 ) {
+  const reuse = Array.isArray(prior) ? undefined : prior
+  const previous = Array.isArray(prior) ? prior : prior?.state
   const { clipped, threshold, delta, stake, incentive } = scores
   const m = stake.length,
     n = threshold.length
-  const next = matrix(m, n),
+  const next = reuse?.state ?? matrix(m, n),
     columnTotals = zeros(n)
   // Full clipping makes every buy gap zero.
   const baseAlpha = c.liquid_alpha_enabled ? liquidAlpha(0, 0, 0, c) : 1 - c.bonds_moving_avg / 1e6
@@ -221,18 +229,22 @@ export function advanceBonds(
     for (let j = 0; j < n; j++) {
       const weight = clipped[i][j]
       const old = reset.length && reset.includes(j) ? 0 : (previous?.[i][j] ?? 0)
-      if (!alpha && weight === 0 && old === 0) continue
+      if (!alpha && weight === 0 && old === 0) {
+        next[i][j] = 0
+        continue
+      }
       const a = c.liquid_alpha_enabled && old > weight ? liquidAlpha(weight, old, threshold[j], c) : baseAlpha
       if (alpha) alpha[i][j] = a
       next[i][j] = (1 - a) * old + a * (c.liquid_alpha_enabled ? weight : delta[i][j])
       columnTotals[j] += next[i][j]
     }
   }
-  const bonds = c.liquid_alpha_enabled ? matrix(m, n) : next
+  let bonds = next
+  if (c.liquid_alpha_enabled) bonds = reuse && reuse.bonds !== next ? reuse.bonds : matrix(m, n)
   const validatorBondShare = zeros(m)
   for (let i = 0; i < m; i++) {
     for (let j = 0; j < n; j++) {
-      if (columnTotals[j]) bonds[i][j] = next[i][j] / columnTotals[j]
+      bonds[i][j] = columnTotals[j] ? next[i][j] / columnTotals[j] : 0
       validatorBondShare[i] += bonds[i][j] * incentive[j]
     }
   }

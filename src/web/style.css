@@ -946,6 +946,13 @@ td small {
   letter-spacing: -0.05em;
   margin-top: 4px;
 }
+.injection-values small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .recommend {
   margin-top: 16px;
   background: #ecfdf5;

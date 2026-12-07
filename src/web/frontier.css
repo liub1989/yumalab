@@ -4,6 +4,14 @@
   color: var(--blue);
   font-size: 13px;
 }
+#front-scenario {
+  width: 100%;
+}
+@media (min-width: 1051px) {
+  .workbench.frontier {
+    grid-template-columns: 310px minmax(0, 1fr);
+  }
+}
 .front-stats {
   margin: 10px 0 4px;
   font-size: 13px;
@@ -88,12 +96,19 @@
 }
 .front-cell {
   position: relative;
+  display: grid;
+  place-content: center;
+  gap: 2px;
   height: clamp(33px, 5.1vh, 48px);
   padding: 0;
   border: 0;
   border-radius: 3px;
   color: white;
-  font: 700 14px var(--mono);
+  font: 700 14px/1 var(--mono);
+}
+.front-cell small {
+  font: 500 12px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 .front-cell.safe,
 .front-cell.safe:hover {
@@ -152,6 +167,9 @@
   .front-cell {
     height: 38px;
     font-size: 11px;
+  }
+  .front-cell small {
+    font-size: 10px;
   }
   .front-cell i {
     font-size: 9px;

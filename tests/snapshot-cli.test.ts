@@ -140,6 +140,7 @@ describe('CLI process and files', () => {
     const run = cli(...args)
     expect(run.status).toBe(0)
     expect(run.stdout.match(/^0\.\d{2} +(?:(?:PASS|FAIL) *){6}$/gm)).toHaveLength(8)
+    expect(run.stdout.match(/^ +(?:\d+\.\d{2}× *){6}$/gm)).toHaveLength(8)
     expect(run.stdout).toContain('Recommended κ')
     expect(readdirSync(cwd)).toEqual([])
     writeFileSync(join(cwd, 'strict.yaml'), 'max_copier_advantage: 0')
@@ -158,6 +159,24 @@ describe('CLI process and files', () => {
     expect(r.status).toBe(0)
     expect(r.stdout.trim().split('\n')).toHaveLength(5)
     expect(r.stdout).toContain('validator-collusion')
+  })
+  it('sweeps all five scenarios in the CLI and exports the same verdicts it prints', () => {
+    const path = join(cwd, 'combined.json')
+    const result = cli('sweep', '--scenario', 'all', '--out', path)
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('All 5 Scenarios · Combined Worst-Case')
+    expect(result.stdout).toContain('Recommended κ 0.55 · lag 2 ep')
+    const grid = json(path)
+    expect(grid.scenario).toBe('all')
+    expect(grid.recommended).toMatchObject({ kappa: 0.55, lag: 2, passedScenarios: 5, policyPass: true })
+    const values = [...result.stdout.matchAll(/(PASS|FAIL) (\d)\/5/g)]
+    expect(values).toHaveLength(48)
+    expect(grid.cells).toHaveLength(48)
+    for (const [i, [, verdict, count]] of values.entries()) {
+      expect(grid.cells[i]).toMatchObject({ passedScenarios: Number(count), policyPass: verdict === 'PASS' })
+      expect(verdict === 'PASS').toBe(count === '5')
+    }
+    expect(cli('simulate', '--scenario', 'all').status).toBe(2)
   })
   it('initializes a usable config/policy pair in a target directory', () => {
     expect(cli('init', 'demo').status).toBe(0)

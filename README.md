@@ -14,7 +14,7 @@ Use Node.js 22 or later. From the repository root run
 npm ci
 npm run build
 npm run yumalab -- simulate --scenario weight-copying --compare-defense --out /tmp/copying.json
-npm run yumalab -- sweep --scenario weight-copying
+npm run yumalab -- sweep --scenario all
 npm run yumalab -- audit --policy examples/policy.yaml --out /tmp/policy-audit.json
 npm run preview
 ```
@@ -35,7 +35,7 @@ npx --yes --package ./yumalab-1.0.0.tgz yumalab scenarios
 | `yumalab scenarios` | List all five deterministic experiments. |
 | `yumalab init ./my-subnet` | Create a starter subnet and policy without overwriting existing files. |
 | `yumalab simulate --scenario sybil-flood --config my-subnet/subnet.yaml --compare-defense --out run.json` | Print baseline, attack, defended and changes. Write all three trajectories and the Markdown report. |
-| `yumalab sweep --scenario weight-copying --policy my-subnet/policy.yaml --out frontier.json` | Print the 8×6 policy matrix and minimum-friction passing pair. Save all 48 cells to the named JSON. |
+| `yumalab sweep --scenario all --policy my-subnet/policy.yaml --out frontier.json` | Print the 8×6 policy matrix and recommended pair. Save each scenario’s checks for all 48 cells to JSON. |
 | `yumalab audit --policy my-subnet/policy.yaml --out ci.json` | Evaluate all five candidate runs, print observed values, save JSON and Markdown. |
 | `yumalab inspect-snapshot examples/snapshots/finney-sn19.json --copier-share 0.15 --out sn19.json` | Analyze stake concentration and replay a synthetic copier on the supplied topology. |
 
@@ -52,18 +52,18 @@ yumalab audit --policy examples/policy.yaml --config examples/vulnerable-subnet.
 
 ## Safety frontier
 
-Open **Safety Frontier** from the copying lab. Each cell applies the active policy to one κ and reveal lag on the same seeded workload. Hover or focus for mean copier yield, attacker capture, retention and verdict. Click a cell or press Enter to apply its κ, lag and bond mode to the lab curves. The outlined cell marks the lab’s current pair. The star marks the shortest passing lag, with κ closest to 0.50 at that lag.
+**Safety Frontier** opens on all five scenarios. Each cell shows how many scenarios pass the active policy at that κ and reveal lag. Hover or focus a failed cell to see which scenarios missed policy. The star marks the strongest stake threshold at the shortest lag that passes all five. The outline marks the lab’s current pair. Click a cell or press Enter to apply its κ, lag and bond mode to the lab.
 
-For the default 60-epoch copying fixture, 30 of 48 cells pass with classic bonds and 33 pass with Liquid Alpha. The recommended delay falls from two epochs at κ = 0.50 to one at κ = 0.35. Each sweep uses the active scenario and up to 60 epochs. Both horizons appear in the UI when the lab runs longer. [Frontier equations and selection rule](MATH.md#safety-frontier)
+With the starter policy, seed 52 and 60 epochs of Liquid Alpha, **19 of 48 cells pass all five scenarios**. The combined recommendation is **κ = 0.55, lag = 2**. Selecting the copying scenario alone gives κ = 0.35, lag = 1, where only three of five scenarios pass. Single-scenario cells show mean copier yield, Sybil emission share or honest miner retention. Their recommendation uses the passing κ closest to 0.50 at the shortest passing lag. [Frontier equations and selection rules](MATH.md#safety-frontier)
 
 ```sh
 yumalab sweep --scenario weight-copying --liquid-alpha-enabled false
-yumalab sweep --scenario weight-copying --policy examples/policy.yaml --out /tmp/frontier.json
+yumalab sweep --scenario all --policy examples/policy.yaml --out /tmp/frontier.json
 ```
 
 A sweep writes a file only with `--out`. It exits 0 for a completed grid, including a grid with no passing cell. The `recommended` JSON field is then null. Use `audit` for a CI exit code based on policy.
 
-![Safety frontier for the copying fixture](evidence/desktop-frontier.png)
+![Combined five-scenario safety frontier](evidence/desktop-frontier.png)
 
 ## CI policy
 
@@ -85,7 +85,7 @@ The copier ceiling applies to copying and custom fixtures. The Sybil ceiling app
 
 ## Snapshot audit
 
-Snapshot Audit opens on **Finney Mainnet SN1**. The two archived blocks have 256 registered UIDs each. Choose SN19, either of the two synthetic examples, or a local metagraph upload from **Snapshot source**.
+Snapshot Audit opens on **Finney Mainnet SN19, block 4,500,000**. The two archived blocks have 256 registered UIDs each. Choose SN1, either synthetic example, or a local metagraph upload from **Snapshot source**.
 
 | Preset | Block and UTC date | Weight rows stored | JSON bytes |
 | --- | --- | --- | ---: |
@@ -99,7 +99,7 @@ python examples/capture-finney.py --netuid 1 --block 360000 --out /tmp/finney
 python examples/capture-finney.py --netuid 19 --block 4500000 --out /tmp/finney
 ```
 
-The heatmap ranks permitted positive-stake validators by stake and destinations by incoming stake-weighted, row-normalized weight. Color is relative to each validator’s largest weight. Hover a cell for its source, destination and normalized weight. The sixteen-epoch copier replay uses all eligible validators and destinations.
+The heatmap ranks permitted positive-stake validators by stake and destinations by incoming stake-weighted, row-normalized weight. Color is relative to each validator’s largest weight. Hover a cell for its source, destination and normalized weight. The sixteen-epoch copier replay uses all eligible validators and destinations. Each dividend delta gives the percentage-point difference from injected stake. Red indicates excess yield and green indicates a share at or below stake.
 
 For an upload, supply `netuid`, `block`, `uids`, `stake`, `weights`, `incentive`, `dividends`, `trust` and `consensus`. Dense rows follow UID-array order. Sparse rows use `[destination_uid, weight]` pairs. An optional boolean `validator_permit` vector selects eligible validators. The browser processes uploads locally.
 

@@ -1,14 +1,29 @@
 import './frontier.css'
-import { kappas, lags, sweep, type FrontierCell } from '../engine/frontier.js'
-import { scenarios } from '../engine/scenarios.js'
-import { scenario, params, activePolicy, applyFrontier } from './lab.js'
+import {
+  cellTelemetry,
+  combinedName,
+  kappas,
+  lags,
+  sweep,
+  type FrontierCell,
+  type FrontierScenario,
+} from '../engine/frontier.js'
+import { scenarioIds, scenarios } from '../engine/scenarios.js'
+import { params, activePolicy, applyFrontier } from './lab.js'
 import { icon, pct, ratio, foldSettings } from './ui.js'
 
 function detail(c: FrontierCell) {
-  return `κ = ${c.kappa.toFixed(2)}, Lag = ${c.lag} ep · Copier ${ratio(c.copierAdvantage)} · Capture ${pct(c.attackerCapture)} · Retention ${pct(c.honestMinerRetention)} · ${c.policyPass ? 'PASS' : 'FAIL'}`
+  const pair = `κ = ${c.kappa.toFixed(2)}, Lag = ${c.lag} ep`
+  const verdict = c.policyPass ? 'PASS' : 'FAIL'
+  if ('scenarios' in c) {
+    const failed = c.scenarios.filter((s) => !s.policyPass).map((s) => scenarios[s.scenario].name)
+    return `${pair} · ${verdict} · ${c.passedScenarios}/${c.scenarios.length} scenarios pass${failed.length ? ' · Failed: ' + failed.join(', ') : ''}`
+  }
+  return `${pair} · Copier ${ratio(c.copierAdvantage)} · Capture ${pct(c.attackerCapture)} · Retention ${pct(c.honestMinerRetention)} · ${verdict}`
 }
 
 export function frontierView(root: HTMLElement) {
+  let scenario: FrontierScenario = 'all'
   let liquid = params.liquid_alpha_enabled
   function render() {
     const expanded = Boolean(root.querySelector('.aux-settings.expanded'))
@@ -17,6 +32,9 @@ export function frontierView(root: HTMLElement) {
     const elapsed = performance.now() - start
     const best = grid.recommended
     const safe = grid.cells.filter((c) => c.policyPass).length
+    const name = scenario === 'all' ? combinedName : scenarios[scenario].name
+    const copying = scenario === 'weight-copying' || scenario === 'custom-lab'
+    const telemetry = grid.cells.map((c) => cellTelemetry(scenario, c))
     const rows = kappas
       .map(
         (k, i) =>
@@ -25,7 +43,8 @@ export function frontierView(root: HTMLElement) {
             .slice(i * lags.length, (i + 1) * lags.length)
             .map((c, j) => {
               const selected = c.kappa === params.kappa && c.lag === params.commit_reveal_lag
-              return `<button class="front-cell ${c.policyPass ? 'safe' : 'unsafe'}" data-cell="${i * lags.length + j}" aria-describedby="front-tip" aria-current="${selected}" aria-label="${detail(c)}${c === best ? ' · Recommended' : ''}">${c === best ? '<i aria-hidden="true">★</i>' : ''}${c.policyPass ? 'PASS' : 'FAIL'}</button>`
+              const index = i * lags.length + j
+              return `<button class="front-cell ${c.policyPass ? 'safe' : 'unsafe'}" data-cell="${index}" aria-describedby="front-tip" aria-current="${selected}" aria-label="${detail(c)}${c === best ? ' · Recommended' : ''}">${c === best ? '<i aria-hidden="true">★</i>' : ''}<span>${c.policyPass ? 'PASS' : 'FAIL'}</span><small>${telemetry[index].value}</small></button>`
             })
             .join(''),
       )
@@ -36,14 +55,14 @@ export function frontierView(root: HTMLElement) {
         activePolicy.max_copier_advantage === undefined
           ? null
           : '≤ ' + ratio(activePolicy.max_copier_advantage),
-        scenario === 'weight-copying' || scenario === 'custom-lab',
+        scenario === 'all' || copying,
       ],
       [
         'Sybil share',
         activePolicy.max_sybil_emission_share === undefined
           ? null
           : '≤ ' + pct(activePolicy.max_sybil_emission_share),
-        scenario === 'sybil-flood',
+        scenario === 'all' || scenario === 'sybil-flood',
       ],
       [
         'Miner retention',
@@ -53,17 +72,29 @@ export function frontierView(root: HTMLElement) {
         true,
       ],
     ].filter(([, v, applies]) => v && applies)
+    const stats = !best
+      ? []
+      : 'scenarios' in best
+        ? [
+            ['Scenarios passing', `${best.passedScenarios}/${best.scenarios.length}`],
+            ['Lowest miner retention', pct(Math.min(...best.scenarios.map((s) => s.honestMinerRetention)))],
+          ]
+        : [
+            ['Mean copier yield', ratio(best.copierAdvantage)],
+            ['Attacker capture', pct(best.attackerCapture)],
+            ['Miner retention', pct(best.honestMinerRetention)],
+          ]
     root.innerHTML = `<div class="workbench frontier"><aside class="rail"><div class="rail-title">${icon('frontier', 18)}<h2>Sweep settings</h2></div>
-      <div class="rail-block"><span class="label">Active scenario</span><strong>${scenarios[scenario].name}</strong><a class="front-link" href="#lab">Edit in lab →</a></div>
+      <div class="rail-block"><label class="label" for="front-scenario">Sweep scenario</label><select id="front-scenario"><option value="all">${combinedName}</option>${scenarioIds.map((id) => `<option value="${id}" ${scenario === id ? 'selected' : ''}>${scenarios[id].name}</option>`).join('')}</select><a class="front-link" href="#lab">Edit in lab →</a></div>
       <div class="rail-block"><strong>Policy checks</strong><dl class="front-stats">${ruleRows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl><a class="front-link" href="#ci">Edit policy →</a></div>
       <section class="recommend"><h2>${icon('shield')} Recommended cell</h2>${
         best
-          ? `<strong class="front-pair">κ ${best.kappa.toFixed(2)} <small>·</small> ${best.lag} ep</strong><p>Shortest passing lag, then κ closest to 0.50.</p>
-      <dl class="front-stats"><div><dt>Mean copier yield</dt><dd>${ratio(best.copierAdvantage)}</dd></div><div><dt>Attacker capture</dt><dd>${pct(best.attackerCapture)}</dd></div><div><dt>Miner retention</dt><dd>${pct(best.honestMinerRetention)}</dd></div></dl><button id="apply-best">Apply to lab →</button>`
+          ? `<strong class="front-pair">κ ${best.kappa.toFixed(2)} <small>·</small> ${best.lag} ep</strong><p>Shortest passing lag, then ${scenario === 'all' ? 'highest stake threshold' : 'κ closest to 0.50'}.</p>
+      <dl class="front-stats">${stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl><button id="apply-best">Apply to lab →</button>`
           : '<p>No cell meets the active policy.</p>'
       }</section></aside>
-      <main><header class="page-head"><h1>Safety frontier</h1><p>Find the lowest reveal lag that protects honest payouts at a given stake threshold.</p><div class="meta"><span>${scenarios[scenario].name}</span><span>Seed ${params.seed}</span><span>${grid.config.epochs}-epoch sweep</span></div></header>
-      <section class="panel front-panel"><div class="panel-heading"><div><h2>κ × Commit-Reveal Lag</h2><p>Choose a cell to apply its settings to the ${params.epochs}-epoch lab.</p></div><button id="compare-alpha" aria-label="Compare Liquid Alpha ON vs OFF" role="switch" aria-checked="${liquid}">Liquid Alpha <b>${liquid ? 'ON' : 'OFF'}</b></button></div>
+      <main><header class="page-head"><h1>Safety frontier</h1><p>${scenario === 'all' ? 'A cell passes when all five scenarios meet the active policy.' : 'Find the shortest reveal lag that meets the active policy.'}</p><div class="meta"><span>${name}</span><span>Seed ${params.seed}</span><span>${grid.config.epochs}-epoch sweep</span></div></header>
+      <section class="panel front-panel"><div class="panel-heading"><div><h2>κ × Commit-Reveal Lag</h2><p>${telemetry[0].label} per cell · Select to apply to the ${params.epochs}-epoch lab.</p></div><button id="compare-alpha" aria-label="Compare Liquid Alpha ON vs OFF" role="switch" aria-checked="${liquid}">Liquid Alpha <b>${liquid ? 'ON' : 'OFF'}</b></button></div>
       <div class="front-axis">Commit-reveal lag <span>(epochs)</span></div><div class="front-grid" role="group" aria-label="Safety frontier cells"><b class="axis-tick" title="Stake threshold">κ</b>${lags.map((l) => `<b class="axis-tick">${l}</b>`).join('')}${rows}</div>
       <div class="front-caption"><strong>${safe} / 48 pass</strong><span>▣ Current · ★ Recommended</span></div><div class="front-tip" id="front-tip" role="tooltip" hidden></div></section></main></div>`
     root.dataset.sweepMs = String(elapsed)
@@ -90,11 +121,16 @@ export function frontierView(root: HTMLElement) {
       b.onclick = () => apply(c)
     }
     function apply(c: FrontierCell) {
-      applyFrontier(c.kappa, c.lag, liquid)
+      applyFrontier(c.kappa, c.lag, liquid, scenario === 'all' ? undefined : scenario)
       location.hash = 'lab'
     }
     const bestButton = root.querySelector<HTMLButtonElement>('#apply-best')
     if (bestButton && best) bestButton.onclick = () => apply(best)
+    root.querySelector<HTMLSelectElement>('#front-scenario')!.onchange = (event) => {
+      scenario = (event.currentTarget as HTMLSelectElement).value as FrontierScenario
+      render()
+      root.querySelector<HTMLSelectElement>('#front-scenario')!.focus({ preventScroll: true })
+    }
     root.querySelector<HTMLButtonElement>('#compare-alpha')!.onclick = () => {
       liquid = !liquid
       render()

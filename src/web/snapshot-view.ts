@@ -4,13 +4,13 @@ import sn19 from '../../examples/snapshots/sn19-vision-inference.json?url'
 import finney1 from '../../examples/snapshots/finney-sn1.json?url'
 import finney19 from '../../examples/snapshots/finney-sn19.json?url'
 import { analyzeSnapshot, parseSnapshot, snapshotHeatmap, type Snapshot } from '../engine/snapshot.js'
-import { icon, pct, uid, esc, slider, save, copy, metricTone, foldSettings } from './ui.js'
+import { icon, pct, uid, esc, slider, save, copy, foldSettings } from './ui.js'
 import { normalize } from '../engine/yuma.js'
 
 const presets = new Map<string, { label: string; data: Snapshot }>()
 let current: Snapshot,
-  selection = 'sn1',
-  source = 'Finney Mainnet · SN1',
+  selection = 'sn19',
+  source: string,
   injected = 0.15,
   error = ''
 let loading: Promise<void> | undefined
@@ -23,17 +23,34 @@ export function loadSnapshots() {
     }),
   )
     .then(([mainnet1, mainnet19, synthetic1, synthetic19]) => {
-      presets.set('sn1', { label: source, data: mainnet1 })
       presets.set('sn19', { label: 'Finney Mainnet · SN19', data: mainnet19 })
+      presets.set('sn1', { label: 'Finney Mainnet · SN1', data: mainnet1 })
       presets.set('synthetic1', { label: 'Synthetic SN1 · Text prompting', data: synthetic1 })
       presets.set('synthetic19', { label: 'Synthetic SN19 · Vision inference', data: synthetic19 })
-      current = mainnet1
+      const preset = presets.get(selection)!
+      current = preset.data
+      source = preset.label
     })
     .catch((e) => {
       loading = undefined
       throw e
     }))
 }
+
+function injectionValues(data: NonNullable<ReturnType<typeof analyzeSnapshot>['injection']>) {
+  function dividend(label: string, share: number) {
+    const excess = share > data.injectedShare
+    const pp = (share - data.injectedShare) * 100
+    const delta = pp !== 0 && Math.abs(pp) < 0.05 ? pp.toPrecision(1) : pp.toFixed(1)
+    return `<div><span>${label}</span><b class="${excess ? 'metric-bad' : 'metric-good'}">${pct(share)}</b><small>${excess ? '+' : ''}${delta} pp ${excess ? 'excess' : 'vs stake'}</small></div>`
+  }
+  return (
+    `<div><span>Injected stake</span><b>${pct(data.injectedShare)}</b></div>` +
+    dividend('Classic Yuma2', data.attack) +
+    dividend('Liquid Alpha + lag', data.defended)
+  )
+}
+
 export function snapshotView(root: HTMLElement) {
   const expanded = Boolean(root.querySelector('.aux-settings.expanded'))
   const report = analyzeSnapshot(current, injected),
@@ -108,17 +125,9 @@ export function snapshotView(root: HTMLElement) {
       '',
     )}</section><div class="snap-charts"><section class="panel"><div class="panel-heading"><div><h2>Stake by UID</h2><p>Largest ${Math.min(8, report.uidCount)} holders · share of total stake</p></div></div><div class="bars">${bars}</div></section><section class="panel"><div class="panel-heading"><div><h2>Weight matrix</h2><p>${heatRows.length === 16 && heatCols.length === 16 ? `Showing top 16 of ${report.uidCount} UIDs by stake/weight` : `Showing ${heatRows.length} validators × ${heatCols.length} destinations by stake/weight`}</p></div></div><div class="heat">${heat ? `<div class="heat-row heat-axis" style="--cols:${heatCols.length}"><b>UID</b>${colLabels}</div>` : ''}${heat || '<p>No active weight edges.</p>'}</div><div class="heat-key"><span>Lower</span><i></i><span>Higher</span></div><div class="small-note">${heatRows.length} of ${report.validators.length} validators · ${heatCols.length} of ${report.targets.length} destinations · row-relative intensity</div></section></div><section class="panel injection"><div class="panel-heading"><div><h2>Copier injection</h2><p>Mean validator dividend share in a controlled 16-epoch replay.</p></div>${icon('lab', 23)}</div>${
     data
-      ? '<div class="injection-values"><div><span>Injected stake</span><b>' +
-        pct(injected) +
-        '</b></div><div><span>Classic Yuma2</span><b class="' +
-        metricTone(data.attack, injected, false) +
-        '">' +
-        pct(data.attack) +
-        '</b></div><div><span>Liquid Alpha + lag</span><b class="' +
-        metricTone(data.defended, injected, false, data.attack) +
-        '">' +
-        pct(data.defended) +
-        '</b></div></div><p class="small-note">At epoch 7, the replay shifts evaluation weight toward UID ' +
+      ? '<div class="injection-values">' +
+        injectionValues(data) +
+        '</div><p class="small-note">At epoch 7, the replay shifts evaluation weight toward UID ' +
         uid(data.shockedUid) +
         '. The original block supplies the starting topology.</p>'
       : '<div class="small-note">No positive-stake outgoing edges available for replay.</div>'
@@ -171,10 +180,7 @@ export function snapshotView(root: HTMLElement) {
       el.previousElementSibling!.querySelector('output')!.textContent = pct(injected)
       el.style.setProperty('--fill', ((injected - 0.01) / 0.44) * 100 + '%')
       if (next) {
-        const values = root.querySelectorAll('.injection-values b')
-        ;[injected, next.attack, next.defended].forEach((v, i) => (values[i].textContent = pct(v)))
-        values[1].className = metricTone(next.attack, injected, false)
-        values[2].className = metricTone(next.defended, injected, false, next.attack)
+        root.querySelector('.injection-values')!.innerHTML = injectionValues(next)
         root.querySelector('.recommend p')!.textContent = analysis.recommendations[0]
       }
     }

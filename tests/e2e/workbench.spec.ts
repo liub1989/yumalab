@@ -184,6 +184,34 @@ test('browser JSON and Markdown are byte-identical to the copied CLI command', a
     await rm(dir, { recursive: true, force: true })
   }
 })
+test('combined frontier opens on all five scenarios and applies the shortest passing recommendation', async ({
+  page,
+}) => {
+  await page.goto('/#frontier')
+  await expect(page.getByLabel('Sweep scenario')).toHaveValue('all')
+  const cells = page.locator('.front-cell')
+  await expect(cells).toHaveCount(48)
+  const counts = await cells.locator('small').allTextContents()
+  const verdicts = await cells.locator('span').allTextContents()
+  for (const [i, count] of counts.entries()) {
+    expect(count).toMatch(/^[0-5]\/5$/)
+    expect(verdicts[i]).toBe(count === '5/5' ? 'PASS' : 'FAIL')
+  }
+  await cells.first().focus()
+  await expect(page.getByRole('tooltip')).toContainText('2/5 scenarios pass')
+  await expect(page.getByRole('tooltip')).toContainText('Sybil Low-Effort Miner Flood')
+  await expect(page.locator('.front-cell.safe small')).toHaveCount(19)
+  await expect(page.locator('.front-pair')).toHaveText('κ 0.55 · 2 ep')
+  await page.getByRole('button', { name: 'Apply to lab' }).click()
+  await expect(page.locator('#scenario')).toHaveValue('weight-copying')
+  await expect(page.locator('#kappa')).toHaveValue('0.55')
+  await expect(page.locator('#commit_reveal_lag')).toHaveValue('2')
+  await tab(page, 'Safety Frontier')
+  await page.getByLabel('Sweep scenario').selectOption('sybil-flood')
+  await expect(cells.first().locator('small')).toHaveText(/^\d+\.\d%$/)
+  await page.getByRole('button', { name: 'Apply to lab' }).click()
+  await expect(page.locator('#scenario')).toHaveValue('sybil-flood')
+})
 test('frontier measures the active policy, compares alpha, and applies the inspected cell to the lab', async ({
   page,
 }) => {
@@ -206,7 +234,9 @@ test('frontier measures the active policy, compares alpha, and applies the inspe
   expect(Math.max(Number(cold), ...redraws.map((r) => r.ms))).toBeLessThan(180)
   expect(redraws[0].count).toBeLessThan(on)
   expect(redraws[1].count).toBe(on)
+  await page.getByLabel('Sweep scenario').selectOption('weight-copying')
   const opt = cells.filter({ has: page.locator('i') })
+  await expect(opt.locator('small')).toHaveText(/^\d+\.\d{2}×$/)
   await opt.hover()
   await expect(page.getByRole('tooltip')).toContainText(/Copier .* · Capture .* · Retention .* · PASS/)
   await opt.focus()
@@ -235,10 +265,15 @@ test('both archived metagraphs render ranked 16 by 16 cells and respond to stake
   page,
 }) => {
   await page.goto('/#snapshot')
-  await expect(page.locator('.meta')).toContainText('Finney Mainnet · SN1')
-  await expect(page.locator('.meta')).toContainText('Block 360,000')
+  await expect(page.locator('#snapshot-select')).toHaveValue('sn19')
+  await expect(page.locator('.meta')).toContainText('Finney Mainnet · SN19')
+  await expect(page.locator('.meta')).toContainText('Block 4,500,000')
+  expect((await page.locator('#snapshot-select option').allTextContents()).slice(0, 2)).toEqual([
+    'Finney Mainnet · SN19',
+    'Finney Mainnet · SN1',
+  ])
   const timings = await page.evaluate(() =>
-    ['sn19', 'sn1'].map((value) => {
+    ['sn1', 'sn19'].map((value) => {
       const start = performance.now(),
         select = document.querySelector<HTMLSelectElement>('#snapshot-select')!
       select.value = value
@@ -269,6 +304,42 @@ test('both archived metagraphs render ranked 16 by 16 cells and respond to stake
     await page.locator('#snapshot-select').selectOption(key)
     await expect(page.locator('.meta')).toContainText('Synthetic')
   }
+})
+test('copier dividends show signed percentage-point deltas and use injected stake as the color boundary', async ({
+  page,
+}) => {
+  await page.goto('/#snapshot')
+  const values = page.locator('.injection-values')
+  await expect(values.locator('.metric-good')).toHaveText('13.0%')
+  await expect(values.locator('.metric-bad')).toHaveText('15.1%')
+  await expect(values.locator('small')).toHaveText(['-2.0 pp vs stake', '+0.1 pp excess'])
+  await setRange(page, 'injected', 0.26)
+  await expect(values.locator('small')).toHaveText(['-3.4 pp vs stake', '+0.6 pp excess'])
+  await page.locator('#snapshot-select').selectOption('sn1')
+  await setRange(page, 'injected', 0.15)
+  await expect(values.locator('.metric-good')).toHaveText(['12.5%', '13.7%'])
+  await expect(values.locator('small')).toHaveText(['-2.5 pp vs stake', '-1.3 pp vs stake'])
+
+  const equal = {
+    netuid: 1,
+    block: 1,
+    uids: [1],
+    stake: [1],
+    weights: [[1]],
+    incentive: [1],
+    dividends: [1],
+    trust: [1],
+    consensus: [1],
+  }
+  await page.locator('#snapshot-file').setInputFiles({
+    name: 'equal.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(equal)),
+  })
+  await expect(page.locator('.meta')).toContainText('equal.json')
+  await setRange(page, 'injected', 0.25)
+  await expect(values.locator('.metric-good')).toHaveText(['25.0%', '25.0%'])
+  await expect(values.locator('small')).toHaveText(['0.0 pp vs stake', '0.0 pp vs stake'])
 })
 test('snapshot selection, stake injection, bad file recovery and upload', async ({ page }) => {
   await page.goto('/#snapshot')
@@ -346,9 +417,11 @@ for (const [width, height] of [
         await expect(page.getByRole('group', { name: 'Telemetry groups' })).toBeInViewport()
       }
       if (key === 'snapshot' && width === 1440) {
-        const visible = await page.evaluate(() =>
-          document.querySelector('.injection-values')!.getBoundingClientRect().bottom <=
-          document.querySelector('.export-bar')!.getBoundingClientRect().top)
+        const visible = await page.evaluate(
+          () =>
+            document.querySelector('.injection-values')!.getBoundingClientRect().bottom <=
+            document.querySelector('.export-bar')!.getBoundingClientRect().top,
+        )
         expect(visible).toBe(true)
       }
       if (key === 'lab' && width === 390) {
@@ -384,8 +457,29 @@ for (const [width, height] of [
           await expect(page.locator('h1')).toContainText('Sybil')
         }
         if (key === 'snapshot') {
-          await page.locator('#snapshot-select').selectOption('sn19')
-          await expect(page.locator('.meta')).toContainText('SN19')
+          await page.locator('#snapshot-select').selectOption('sn1')
+          await expect(page.locator('.meta')).toContainText('Block 360,000')
+        }
+        if (key === 'frontier') {
+          for (const id of [
+            'weight-copying',
+            'sybil-flood',
+            'validator-collusion',
+            'stale-validator',
+            'custom-lab',
+          ]) {
+            await page.getByLabel('Sweep scenario').selectOption(id)
+            const fit = await page.locator('.front-cell small').evaluateAll(
+              (labels) =>
+                labels.length === 48 &&
+                labels.every((label) => {
+                  const rect = label.getBoundingClientRect()
+                  const cell = label.parentElement!.getBoundingClientRect()
+                  return rect.left >= cell.left && rect.right <= cell.right && rect.bottom <= cell.bottom
+                }),
+            )
+            expect(fit).toBe(true)
+          }
         }
       }
     }

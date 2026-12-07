@@ -15,14 +15,14 @@ import {
   simulationMarkdown,
   decimal,
 } from './engine/audit.js'
-import { kappas, lags, sweep } from './engine/frontier.js'
+import { cellTelemetry, combinedName, kappas, lags, sweep } from './engine/frontier.js'
 import { analyzeSnapshot, parseSnapshot } from './engine/snapshot.js'
 
 const usage = `YumaLab 1.0   ·   Offline incentive workbench
 
   yumalab scenarios
   yumalab simulate --scenario weight-copying [--compare-defense] [--config subnet.yaml] [--out report.json]
-  yumalab sweep --scenario weight-copying [--policy policy.yaml] [--out frontier.json]
+  yumalab sweep --scenario <all|scenario-id> [--policy policy.yaml] [--out frontier.json]
   yumalab audit --policy policy.yaml [--config subnet.yaml] [--out audit.json]
   yumalab init [directory]
   yumalab inspect-snapshot metagraph.json [--copier-share 0.15] [--out snapshot-audit.json]
@@ -134,11 +134,15 @@ function main(argv: string[]) {
     return 0
   }
   if (sub !== 'simulate' && sub !== 'audit' && sub !== 'sweep') throw Error('Unknown command: ' + sub)
-  const id = (flags.scenario ?? 'weight-copying') as ScenarioId
-  if (!scenarioIds.includes(id)) throw Error('Unknown scenario: ' + id)
+  const id = (flags.scenario ?? 'weight-copying') as ScenarioId | 'all'
+  if (id !== 'all' && !scenarioIds.includes(id)) throw Error('Unknown scenario: ' + id)
   const adjacent = join(dirname(flags.policy ?? '.'), 'subnet.yaml')
   const path = flags.config ?? (existsSync(adjacent) ? adjacent : undefined)
-  const base = path ? config(read(path)) : sub !== 'audit' ? presetConfig(id, 'recommended') : config()
+  const base = path
+    ? config(read(path))
+    : sub === 'audit' || id === 'all'
+      ? defaults
+      : presetConfig(id, 'recommended')
   const overrides: Record<string, unknown> = {}
   for (const key of [...parameterNames, 'commit-reveal-weights-interval'])
     if (flags[key] !== undefined) {
@@ -160,12 +164,21 @@ function main(argv: string[]) {
   if (sub === 'sweep') {
     const frontier = sweep(id, params, rules)
     console.log(
-      `${scenarios[id].name} · ${frontier.config.epochs} epochs · seed ${params.seed} · Liquid Alpha ${params.liquid_alpha_enabled ? 'ON' : 'OFF'}`,
+      `${id === 'all' ? combinedName : scenarios[id].name} · ${frontier.config.epochs} epochs · seed ${params.seed} · Liquid Alpha ${params.liquid_alpha_enabled ? 'ON' : 'OFF'}`,
     )
-    console.log('κ / lag  ' + lags.map((lag) => String(lag).padStart(4)).join('  '))
+    const width = id === 'all' ? 8 : 6
+    if (id !== 'all') console.log(cellTelemetry(id, frontier.cells[0]).label + ' below each verdict')
+    console.log('κ / lag  ' + lags.map((lag) => String(lag).padStart(width)).join('  '))
     for (const kappa of kappas) {
       const row = frontier.cells.filter((c) => c.kappa === kappa)
-      console.log(kappa.toFixed(2).padEnd(9) + row.map((c) => (c.policyPass ? 'PASS' : 'FAIL')).join('  '))
+      const values = row.map((c) => {
+        const verdict = c.policyPass ? 'PASS' : 'FAIL'
+        return id === 'all' ? verdict + ' ' + cellTelemetry(id, c).value : verdict.padStart(width)
+      })
+      console.log(kappa.toFixed(2).padEnd(9) + values.join('  '))
+      if (id !== 'all') {
+        console.log(' '.repeat(9) + row.map((c) => cellTelemetry(id, c).value.padStart(width)).join('  '))
+      }
     }
     const best = frontier.recommended
     console.log(best ? `Recommended κ ${best.kappa.toFixed(2)} · lag ${best.lag} ep` : 'No passing cell')
@@ -188,6 +201,7 @@ function main(argv: string[]) {
     if (flags.out !== undefined) reports(flags.out, result, auditMarkdown(result))
     return result.verdict === 'PASS' ? 0 : 1
   }
+  if (id === 'all') throw Error('The all scenario is available for sweep')
   const report = simulationReport(compare(id, params), rules)
   console.log(scenarios[id].name + ' · ' + params.epochs + ' epochs · seed ' + params.seed)
   if (flags['compare-defense']) console.log(comparisonSettings(report))
