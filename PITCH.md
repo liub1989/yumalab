@@ -12,8 +12,8 @@ YumaLab gives engineers one deterministic TypeScript engine behind an offline br
 
 1. Open the copying preset. Two validators hold 28% of stake and earn 31.47% of classic validator dividends.
 2. Inspect the delayed-copy trajectory after the miner joins at epoch 15. The configured defense lowers mean copier yield from 1.185× to 0.860× honest yield per unit of stake. Honest miner retention rises from 98.04% to 98.85% in this fixture.
-3. Open Safety Frontier. In the same 60-epoch workload, switching Liquid Alpha on increases passing κ/lag pairs from 30 to 33 of 48. Select the starred one-epoch delay to inspect its payouts.
-4. Open the archived 256-UID Finney SN1 metagraph. Inspect the top 16 validators and destinations, then change the injected copier’s stake to replay the observed topology.
+3. Open **Safety Frontier**. Across all five adversarial scenarios simultaneously (48 `κ × commit_reveal_lag` cells), **19 of 48 cells pass** under the starter policy, pinpointing the minimal-friction safe point at **κ = 0.55 and a 2-epoch lag** (clicking any cell applies it live to the lab; toggling Liquid Alpha shows the safe frontier shift in < 100 ms).
+4. Open **Metagraph Snapshot Audit** on the archived **256-UID Finney Mainnet SN19** metagraph (Block 4,500,000, 4.35M τ active stake across 63 validators). Inspect the ranked 16×16 weight matrix, stake Gini, Nakamoto coefficient, signed copier excess-yield deltas, and the 6-line Python `bittensor` SDK export bridge.
 5. Raise the minimum retention rule in CI Policy & Math. Inspect the failing scenarios, copy the YAML and run the same audit in CI.
 
 | Track contribution | Submission evidence |
