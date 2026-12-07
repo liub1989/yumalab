@@ -1,0 +1,3 @@
+max_copier_advantage: 1.05
+max_sybil_emission_share: 0.15
+min_honest_miner_retention: 0.85

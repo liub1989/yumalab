@@ -1,0 +1,46 @@
+{
+  "name": "yumalab",
+  "version": "1.0.0",
+  "description": "Offline Yuma consensus simulator and subnet policy workbench",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "yumalab": "./dist-cli/cli.js"
+  },
+  "files": [
+    "dist-cli",
+    "dist",
+    "examples",
+    "README.md",
+    "MATH.md",
+    "LICENSE",
+    "evidence",
+    ".github/workflows/yumalab-audit.yml",
+    "PITCH.md",
+    "CODEX_PASS1_REPORT.md",
+    "CODEX_PASS2_REPORT.md"
+  ],
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build:cli": "tsc -p tsconfig.cli.json",
+    "build": "npm run build:cli && tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "yumalab": "node dist-cli/cli.js",
+    "test": "npm run build:cli && vitest run",
+    "test:e2e": "npm run build && playwright test",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "22.20.7",
+    "typescript": "5.7.3",
+    "vite": "6.4.6",
+    "vitest": "3.2.7"
+  }
+}

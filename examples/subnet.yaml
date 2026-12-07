@@ -1,0 +1,11 @@
+kappa: 0.5
+bonds_moving_avg: 900000
+liquid_alpha_enabled: true
+alpha_low: 0.7
+alpha_high: 0.9
+alpha_sigmoid_steepness: 1000
+commit_reveal_lag: 3
+tempo: 360
+epochs: 60
+seed: 52
+epoch_emission: 100

@@ -1,0 +1,4 @@
+# A 35% sponsor can admit its own weights at this threshold. Copiers see last epoch’s weights.
+kappa: 0.30
+liquid_alpha_enabled: false
+commit_reveal_lag: 0
