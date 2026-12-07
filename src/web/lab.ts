@@ -21,6 +21,9 @@ import { icon, help, slider, uid, pct, ratio, metricTone, save, copy } from './u
 
 export let scenario: ScenarioId = 'weight-copying',
   params = presetConfig(scenario, 'recommended')
+export function applyFrontier(kappa: number, lag: number, liquid: boolean) {
+  params = config({ ...params, kappa, commit_reveal_lag: lag, liquid_alpha_enabled: liquid })
+}
 const compare = createComparator()
 export let result: Comparison
 export let activePolicy: Policy = { ...starterPolicy }

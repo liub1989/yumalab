@@ -21,7 +21,8 @@
     ".github/workflows/yumalab-audit.yml",
     "PITCH.md",
     "CODEX_PASS1_REPORT.md",
-    "CODEX_PASS2_REPORT.md"
+    "CODEX_PASS2_REPORT.md",
+    "CODEX_PASS3_REPORT.md"
   ],
   "scripts": {
     "dev": "vite --host 127.0.0.1",

@@ -1,5 +1,6 @@
 const paths: Record<string, string> = {
   lab: 'M3 12h4l3-8 4 16 3-8h4',
+  frontier: 'M3 3h18v18H3z M9 3v18 M15 3v18 M3 9h18 M3 15h18',
   snapshot: 'M3 6l9-4 9 4-9 4z M3 12l9 4 9-4 M3 17l9 4 9-4',
   ci: 'm7 6-5 6 5 6 m10-12 5 6-5 6 M14 3l-4 18',
   github:

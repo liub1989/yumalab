@@ -1,4 +1,15 @@
-import { config, epoch, gini, nakamoto, normalize, sum, zeros, type Epoch, type Matrix } from './yuma.js'
+import {
+  advanceBonds,
+  config,
+  prepareWeights,
+  scoreEpoch,
+  gini,
+  nakamoto,
+  normalize,
+  sum,
+  zeros,
+  type Matrix,
+} from './yuma.js'
 
 export interface Snapshot {
   netuid: number
@@ -11,6 +22,11 @@ export interface Snapshot {
   trust: number[]
   consensus: number[]
   validator_permit?: boolean[]
+  source?: string
+  captured_at?: string
+  block_hash?: string
+  block_time?: string
+  weight_scope?: string
 }
 function numeric(v: unknown, field: string) {
   const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v
@@ -70,6 +86,11 @@ export function parseSnapshot(input: unknown): Snapshot {
     trust: vector('trust'),
     consensus: vector('consensus'),
     validator_permit: permit as boolean[] | undefined,
+    ...Object.fromEntries(
+      ['source', 'captured_at', 'block_hash', 'block_time', 'weight_scope'].flatMap((k) =>
+        typeof f[k] === 'string' ? [[k, f[k]]] : [],
+      ),
+    ),
   }
 }
 export function analyzeSnapshot(s: Snapshot, injectedShare = 0.15) {
@@ -100,38 +121,32 @@ export function analyzeSnapshot(s: Snapshot, injectedShare = 0.15) {
     const avg = (rows: Matrix) => normalize(targets.map((_, j) => sum(rows.map((r, i) => r[j] * stake[i]))))
     const starting = avg(original)
     const pivot = starting.indexOf(Math.min(...starting))
-    const rowHistory: number[][] = []
+    const shifted = original.map((row) => normalize(row.map((x, j) => x + (j === pivot ? 0.8 : 0))))
     const injectionStake = (sum(stake) * injectedShare) / (1 - injectedShare)
     const enlarged = [...stake, injectionStake]
-    let classic: Epoch | undefined,
-      liquid: Epoch | undefined,
-      attack = 0,
-      defended = 0
-    const attackConfig = config({ liquid_alpha_enabled: false, commit_reveal_lag: 0 }),
-      defenseConfig = config()
-    for (let t = 0; t < rounds; t++) {
-      const rows = original.map((row) =>
-        t < 6 ? row : normalize(row.map((x, j) => x + (j === pivot ? 0.8 : 0))),
-      )
-      rowHistory.push(avg(rows))
-      classic = epoch(
-        { stake: enlarged, weights: [...rows, rowHistory[t - 1] ?? starting], previous: classic?.state },
-        attackConfig,
-      )
-      liquid = epoch(
-        {
-          stake: enlarged,
-          weights: [...rows, rowHistory[t - 1 - defenseConfig.commit_reveal_lag] ?? starting],
-          previous: liquid?.state,
-        },
-        defenseConfig,
-      )
-      attack += classic.dividends.at(-1)!
-      defended += liquid.dividends.at(-1)!
+    const attackConfig = config({ liquid_alpha_enabled: false, commit_reveal_lag: 0 })
+    const defenseConfig = config()
+    // Only three submitted matrices occur: before the shock, while the copier
+    // is stale, and once it observes the shifted rows. Bonds still evolve every epoch.
+    const score = (rows: Matrix, copied: number[]) =>
+      scoreEpoch(prepareWeights(enlarged, [...rows, copied]), defenseConfig.kappa)
+    const initial = score(original, starting),
+      delayed = score(shifted, starting),
+      caughtUp = score(shifted, avg(shifted))
+    function replay(c: typeof defenseConfig) {
+      let previous: Matrix | undefined,
+        total = 0
+      for (let t = 0; t < rounds; t++) {
+        const scores = t < 6 ? initial : t < 7 + c.commit_reveal_lag ? delayed : caughtUp
+        const next = advanceBonds(scores, c, previous)
+        total += next.dividends.at(-1)!
+        previous = next.state
+      }
+      return total / rounds
     }
     injection = {
-      attack: attack / rounds,
-      defended: defended / rounds,
+      attack: replay(attackConfig),
+      defended: replay(defenseConfig),
       referenceStake: injectionStake,
       shockedUid: s.uids[targets[pivot]],
       rounds,
@@ -155,6 +170,11 @@ export function analyzeSnapshot(s: Snapshot, injectedShare = 0.15) {
   return {
     netuid: s.netuid,
     block: s.block,
+    source: s.source,
+    captured_at: s.captured_at,
+    block_hash: s.block_hash,
+    block_time: s.block_time,
+    weight_scope: s.weight_scope,
     uidCount: s.uids.length,
     validatorCount: validators.length,
     totalStake: total,
@@ -168,4 +188,15 @@ export function analyzeSnapshot(s: Snapshot, injectedShare = 0.15) {
     injection,
     recommendations,
   }
+}
+
+export function snapshotHeatmap(s: Snapshot, validators: number[], targets: number[]) {
+  const rows = [...validators].sort((a, b) => s.stake[b] - s.stake[a] || s.uids[a] - s.uids[b]).slice(0, 16)
+  const incoming = zeros(s.uids.length)
+  for (const i of validators) {
+    const row = normalize(s.weights[i])
+    for (const j of targets) incoming[j] += s.stake[i] * row[j]
+  }
+  const cols = [...targets].sort((a, b) => incoming[b] - incoming[a] || s.uids[a] - s.uids[b]).slice(0, 16)
+  return { rows, cols }
 }

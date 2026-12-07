@@ -183,53 +183,67 @@ export interface Run {
   last: Epoch
 }
 const share = (xs: number[], mask: boolean[]) => sum(xs.filter((_, i) => mask[i]))
-export function run(e: Experiment, c: Config, reference?: Run): Run {
-  const adversarial = Boolean(reference)
+export function observations(e: Experiment, t: number, lag: number, adversarial: boolean) {
+  const weights = e.honest[t].map((row, i) => {
+    if (!adversarial) return row
+    switch (e.validators[i].role) {
+      case 'Copier':
+        return e.history.get(t - 1 - lag) ?? zeros(row.length)
+      case 'Stale':
+        return e.honest[t - (t % 12)][i]
+      case 'Colluder':
+        return t < 14 || (e.id === 'validator-collusion' && Math.floor((t - 14) / 6) % 2 === 1)
+          ? row
+          : row.map((v, j) => (e.miners[j].role !== 'Honest' ? 0.9 : v * 0.1))
+      default:
+        return row
+    }
+  })
+  const reset = t === 14 ? e.quality[t].flatMap((v, j) => (v && !e.quality[t - 1][j] ? [j] : [])) : []
+  return { weights, reset }
+}
+export function payoutCohorts(e: Experiment) {
   const valMask = e.validators.map((v) => v.role !== 'Honest'),
     minerMask = e.miners.map((v) => v.role !== 'Honest')
   const copierMask = e.validators.map((v) => v.role === 'Copier' || v.role === 'Stale')
   const s = normalize(e.stake),
     copierStake = share(s, copierMask),
     honestStake = 1 - share(s, valMask)
+  const sybilMask = e.miners.map((m) => m.role === 'Sybil')
+  function measure(incentive: number[], dividends: number[]) {
+    const minerCapture = share(incentive, minerMask),
+      validatorCapture = share(dividends, valMask)
+    const sybilShare = share(incentive, sybilMask)
+    const honestValidatorShare = 1 - validatorCapture
+    const capMiners = minerMask.some(Boolean)
+    const capture = capMiners ? minerCapture : validatorCapture
+    const advantage =
+      copierStake && honestValidatorShare > 0
+        ? share(dividends, copierMask) / copierStake / (honestValidatorShare / honestStake)
+        : null
+    return { capture, advantage, sybilShare, honestValidatorShare }
+  }
+  return { minerMask, attackerStake: share(s, valMask), measure }
+}
+export function minerRetention(earned: number[], entitled: number[], minerMask: boolean[]) {
+  const budget = sum(entitled.filter((_, j) => !minerMask[j]))
+  const retained = sum(earned.map((v, j) => (minerMask[j] ? 0 : Math.min(v, entitled[j]))))
+  return budget ? Math.min(1, retained / budget) : 1
+}
+export function run(e: Experiment, c: Config, reference?: Run): Run {
+  const { minerMask, measure, attackerStake } = payoutCohorts(e)
   const series: Sample[] = []
   let last: Epoch | undefined
   for (let t = 0; t < c.epochs; t++) {
     const q = e.quality[t]
-    const weights = e.honest[t].map((row, i) => {
-      if (!adversarial) return row
-      switch (e.validators[i].role) {
-        case 'Copier':
-          return e.history.get(t - 1 - c.commit_reveal_lag) ?? zeros(q.length)
-        case 'Stale':
-          return e.honest[t - (t % 12)][i]
-        case 'Colluder':
-          return t < 14 || (e.id === 'validator-collusion' && Math.floor((t - 14) / 6) % 2 === 1)
-            ? row
-            : row.map((v, j) => (minerMask[j] ? 0.9 : v * 0.1))
-        default:
-          return row
-      }
-    })
-    const reset = t === 14 ? q.flatMap((v, j) => (v && !e.quality[t - 1][j] ? [j] : [])) : []
+    const { weights, reset } = observations(e, t, c.commit_reveal_lag, Boolean(reference))
     last = epoch({ stake: e.stake, weights, previous: last?.state, reset }, c)
     const ref = reference?.series[t].incentive ?? last.incentive
-    const minerCapture = share(last.incentive, minerMask),
-      validatorCapture = share(last.dividends, valMask)
-    const sybilShare = share(
-      last.incentive,
-      e.miners.map((m) => m.role === 'Sybil'),
-    )
-    const honestValidatorShare = 1 - validatorCapture
-    const capMiners = minerMask.some(Boolean)
-    const capture = capMiners ? minerCapture : validatorCapture
-    const entitlement = capMiners ? share(normalize(q), minerMask) : share(s, valMask)
+    const { advantage, capture, sybilShare, honestValidatorShare } = measure(last.incentive, last.dividends)
+    const entitlement = minerMask.some(Boolean) ? share(normalize(q), minerMask) : attackerStake
     const baseHonest = 1 - share(ref, minerMask)
     const retained = sum(ref.map((v, j) => (minerMask[j] ? 0 : Math.min(v, last!.incentive[j]))))
     const retention = baseHonest > 0 ? Math.min(1, retained / baseHonest) : 1
-    const advantage =
-      copierStake && honestValidatorShare > 0
-        ? share(last.dividends, copierMask) / copierStake / (honestValidatorShare / honestStake)
-        : null
     const emissions = [...last.minerEmission, ...last.validatorEmission]
     series.push({
       epoch: t + 1,
@@ -258,9 +272,7 @@ export function run(e: Experiment, c: Config, reference?: Run): Run {
   const totals = (samples: Sample[]) => e.miners.map((_, j) => sum(samples.map((x) => x.incentive[j])))
   const earned = totals(series),
     entitled = reference ? totals(reference.series) : earned
-  const budget = sum(entitled.filter((_, j) => !minerMask[j]))
-  const retained = sum(earned.map((v, j) => (minerMask[j] ? 0 : Math.min(v, entitled[j]))))
-  const retention = budget ? Math.min(1, retained / budget) : 1
+  const retention = minerRetention(earned, entitled, minerMask)
   const metrics: Metrics = {
     advantage: average('advantage'),
     capture: average('capture')!,

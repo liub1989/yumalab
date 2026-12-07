@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSy
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { parseSnapshot, analyzeSnapshot } from '../src/engine/snapshot.js'
+import { parseSnapshot, analyzeSnapshot, snapshotHeatmap } from '../src/engine/snapshot.js'
 const root = process.cwd(),
   json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const file = resolve(root, 'examples/snapshots/sn1-text-prompting.json')
@@ -19,6 +19,39 @@ const minimal = {
   consensus: [0, 0, 1],
 }
 describe('metagraph', () => {
+  it.each([
+    [1, 360000],
+    [19, 4500000],
+  ])('ranks both axes of real Finney SN%i without truncating the replay', (netuid, block) => {
+    const raw = readFileSync(resolve(root, `examples/snapshots/finney-sn${netuid}.json`), 'utf8')
+    expect(Buffer.byteLength(raw)).toBeLessThan(150000)
+    const wire = JSON.parse(raw)
+    expect(wire.source).toBe('finney-mainnet-anonymized')
+    expect(wire.block_hash).toMatch(/^0x[0-9a-f]{64}$/)
+    expect(wire.block).toBe(block)
+    expect(Date.parse(wire.captured_at)).toBeGreaterThan(Date.parse(wire.block_time))
+    expect(raw).not.toMatch(/"(?:hotkeys?|coldkeys?|axon_info|ip)"\s*:|"[1-9A-HJ-NP-Za-km-z]{47,49}"/)
+    expect(wire.uids).toEqual(Array.from({ length: 256 }, (_, i) => i))
+    for (const row of wire.weights)
+      for (const [dst, w] of row) {
+        expect(dst >= 0 && dst < 256 && Number.isInteger(dst)).toBe(true)
+        expect(w > 0 && w <= 65535 && Number.isInteger(w)).toBe(true)
+      }
+    const snap = parseSnapshot(wire),
+      r = analyzeSnapshot(snap)
+    expect(r.injection?.rounds).toBe(16)
+    const { rows, cols } = snapshotHeatmap(snap, r.validators, r.targets)
+    expect(rows).toEqual(
+      [...r.validators].sort((a, b) => snap.stake[b] - snap.stake[a] || a - b).slice(0, 16),
+    )
+    const total = snap.weights.map((row) => row.reduce((a, b) => a + b, 0))
+    const incoming = snap.uids.map((j) =>
+      r.validators.reduce((v, i) => v + (total[i] ? snap.stake[i] * (snap.weights[i][j] / total[i]) : 0), 0),
+    )
+    expect(cols).toEqual([...r.targets].sort((a, b) => incoming[b] - incoming[a] || a - b).slice(0, 16))
+    expect(rows.length).toBe(16)
+    expect(cols.length).toBe(16)
+  })
   it('maps sparse arbitrary UID destinations', () =>
     expect(parseSnapshot(minimal).weights).toEqual([
       [0, 0, 7],
@@ -102,6 +135,24 @@ describe('CLI process and files', () => {
   afterEach(() => rmSync(cwd, { recursive: true, force: true }))
   const cli = (...args: string[]) =>
     spawnSync(process.execPath, [resolve(root, 'dist-cli/cli.js'), ...args], { cwd, encoding: 'utf8' })
+  it('prints eight sweep rows and only writes the explicitly named JSON', () => {
+    const args = ['sweep', '--scenario', 'weight-copying', '--epochs', '30']
+    const run = cli(...args)
+    expect(run.status).toBe(0)
+    expect(run.stdout.match(/^0\.\d{2} +(?:(?:PASS|FAIL) *){6}$/gm)).toHaveLength(8)
+    expect(run.stdout).toContain('Recommended κ')
+    expect(readdirSync(cwd)).toEqual([])
+    writeFileSync(join(cwd, 'strict.yaml'), 'max_copier_advantage: 0')
+    const path = join(cwd, 'sub', 'map.json')
+    const strict = cli(...args, '--policy', 'strict.yaml', '--out', path)
+    expect(strict.status).toBe(0)
+    expect(strict.stdout).toContain('No passing cell')
+    expect(json(path).cells).toHaveLength(48)
+    expect(json(path).recommended).toBeNull()
+    expect(readdirSync(cwd).sort()).toEqual(['strict.yaml', 'sub'])
+    expect(readdirSync(join(cwd, 'sub'))).toEqual(['map.json'])
+    expect(cli('sweep', '--scenario', 'missing').status).toBe(2)
+  })
   it('lists every scenario', () => {
     const r = cli('scenarios')
     expect(r.status).toBe(0)

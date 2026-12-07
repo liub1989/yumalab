@@ -21,8 +21,10 @@ const test = base.extend<{ monitor: void }>({
     { auto: true },
   ],
 })
-const tab = (p: Page, name: string) =>
-  p.getByRole('navigation').getByRole('link', { name, exact: true }).click()
+async function tab(p: Page, name: string) {
+  await p.getByRole('navigation').getByRole('link', { name, exact: true }).click()
+  await expect(p).toHaveTitle(name + ' · YumaLab')
+}
 async function setRange(p: Page, id: string, value: number) {
   await p.locator('#' + id).evaluate((el: HTMLInputElement, v) => {
     el.value = String(v)
@@ -182,6 +184,92 @@ test('browser JSON and Markdown are byte-identical to the copied CLI command', a
     await rm(dir, { recursive: true, force: true })
   }
 })
+test('frontier measures the active policy, compares alpha, and applies the inspected cell to the lab', async ({
+  page,
+}) => {
+  await page.goto('/#frontier')
+  const cells = page.locator('.front-cell'),
+    toggle = page.getByRole('switch', { name: 'Compare Liquid Alpha ON vs OFF' })
+  await expect(cells).toHaveCount(48)
+  await expect(page.locator('.front-cell[aria-current=true]')).toHaveAccessibleName(/κ = 0.50, Lag = 3 ep/)
+  const on = await page.locator('.front-cell.safe').count()
+  const cold = await page.locator('#view').getAttribute('data-sweep-ms')
+  const redraws = await toggle.evaluate(() =>
+    [0, 1].map(() => {
+      const t = performance.now()
+      document.querySelector<HTMLButtonElement>('#compare-alpha')!.click()
+      document.body.getBoundingClientRect()
+      return { ms: performance.now() - t, count: document.querySelectorAll('.front-cell.safe').length }
+    }),
+  )
+  console.log('Frontier cold compute and ON/OFF redraw with layout (ms)', cold, JSON.stringify(redraws))
+  expect(Math.max(Number(cold), ...redraws.map((r) => r.ms))).toBeLessThan(180)
+  expect(redraws[0].count).toBeLessThan(on)
+  expect(redraws[1].count).toBe(on)
+  const opt = cells.filter({ has: page.locator('i') })
+  await opt.hover()
+  await expect(page.getByRole('tooltip')).toContainText(/Copier .* · Capture .* · Retention .* · PASS/)
+  await opt.focus()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toBeHidden()
+  const name = await opt.getAttribute('aria-label')
+  const [, kappa, lag] = name!.match(/κ = ([.\d]+), Lag = (\d+)/)!
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#kappa')).toHaveValue(String(Number(kappa)))
+  await expect(page.locator('#commit_reveal_lag')).toHaveValue(lag)
+  const exported = JSON.parse(await getDownload(page, '[data-export=json]'))
+  expect(name).toContain('Copier ' + exported.defended.metrics.advantage.toFixed(2) + '×')
+  await tab(page, 'Safety Frontier')
+  await toggle.click()
+  const fail = page.locator('.front-cell.unsafe').first()
+  await fail.click()
+  await expect(page.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+  await expect(page.locator('.verdict-card .badge').last()).toHaveText('FAIL')
+  await tab(page, 'CI Policy & Math')
+  await setRange(page, 'max_copier_advantage', 0)
+  await tab(page, 'Safety Frontier')
+  await expect(page.locator('.front-caption')).toContainText('0 / 48 pass')
+  await expect(page.locator('.recommend')).toContainText('No cell')
+})
+test('both archived metagraphs render ranked 16 by 16 cells and respond to stake edits within 100 ms', async ({
+  page,
+}) => {
+  await page.goto('/#snapshot')
+  await expect(page.locator('.meta')).toContainText('Finney Mainnet · SN1')
+  await expect(page.locator('.meta')).toContainText('Block 360,000')
+  const timings = await page.evaluate(() =>
+    ['sn19', 'sn1'].map((value) => {
+      const start = performance.now(),
+        select = document.querySelector<HTMLSelectElement>('#snapshot-select')!
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+      document.body.getBoundingClientRect()
+      const rendered = performance.now()
+      const field = document.querySelector<HTMLInputElement>('#injected')!
+      field.value = '.19'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      document.body.getBoundingClientRect()
+      return {
+        value,
+        select: rendered - start,
+        edit: performance.now() - rendered,
+        rows: document.querySelectorAll('.heat-row:not(.heat-axis)').length,
+        cells: document.querySelectorAll('.heat-row span').length,
+      }
+    }),
+  )
+  console.log('Finney preset and 16-epoch stake edit including layout (ms)', JSON.stringify(timings))
+  for (const t of timings) {
+    expect(t.rows).toBe(16)
+    expect(t.cells).toBe(256)
+    expect(Math.max(t.select, t.edit)).toBeLessThan(100)
+  }
+  await expect(page.locator('.snap-charts')).toContainText('Showing top 16 of 256 UIDs by stake/weight')
+  for (const key of ['synthetic1', 'synthetic19']) {
+    await page.locator('#snapshot-select').selectOption(key)
+    await expect(page.locator('.meta')).toContainText('Synthetic')
+  }
+})
 test('snapshot selection, stake injection, bad file recovery and upload', async ({ page }) => {
   await page.goto('/#snapshot')
   await page.getByText('Export from live Bittensor subnet', { exact: true }).click()
@@ -232,6 +320,7 @@ for (const [width, height] of [
     await page.goto('/')
     for (const [key, name] of [
       ['lab', 'Adversarial Lab'],
+      ['frontier', 'Safety Frontier'],
       ['snapshot', 'Metagraph Snapshot Audit'],
       ['ci', 'CI Policy & Math'],
     ]) {
@@ -256,6 +345,12 @@ for (const [width, height] of [
         expect(bounds.fourth).toBeLessThanOrEqual(bounds.visible)
         await expect(page.getByRole('group', { name: 'Telemetry groups' })).toBeInViewport()
       }
+      if (key === 'snapshot' && width === 1440) {
+        const visible = await page.evaluate(() =>
+          document.querySelector('.injection-values')!.getBoundingClientRect().bottom <=
+          document.querySelector('.export-bar')!.getBoundingClientRect().top)
+        expect(visible).toBe(true)
+      }
       if (key === 'lab' && width === 390) {
         const inset = await page.evaluate(() => {
           const left = document.querySelector('.chart-panel')!.getBoundingClientRect().left
@@ -264,6 +359,18 @@ for (const [width, height] of [
         })
         expect(inset).toBeGreaterThanOrEqual(10)
       }
+      if (key === 'frontier' || key === 'snapshot') {
+        const measured = await page
+          .locator(key === 'frontier' ? '.front-cell' : '.heat-axis b')
+          .evaluateAll((els) =>
+            els.every((el) => {
+              const rect = el.getBoundingClientRect()
+              return rect.left >= 0 && rect.right <= innerWidth && el.clientWidth >= el.scrollWidth
+            }),
+          )
+        expect(measured).toBe(true)
+      }
+      await page.mouse.move(0, 0)
       if (width === 1440 || (width === 390 && key === 'lab'))
         await page.screenshot({
           path: 'evidence/' + (width === 390 ? 'mobile' : 'desktop') + '-' + key + '.png',

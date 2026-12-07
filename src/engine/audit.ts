@@ -35,7 +35,11 @@ export interface Check {
   limit: number
   pass: boolean
 }
-export function evaluate(id: ScenarioId, m: Metrics, p: Policy) {
+export function evaluate(
+  id: ScenarioId,
+  m: Pick<Metrics, 'advantage' | 'sybilShare' | 'retention'>,
+  p: Policy,
+) {
   const checks: Check[] = []
   function check(name: keyof Policy, actual: number) {
     const limit = p[name]

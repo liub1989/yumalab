@@ -68,7 +68,11 @@ export function config(input: unknown = {}): Config {
 export type Matrix = number[][]
 export const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
 export const zeros = (n: number): number[] => Array(n).fill(0)
-export const matrix = (m: number, n: number): Matrix => Array.from({ length: m }, () => zeros(n))
+export function matrix(m: number, n: number): Matrix {
+  const rows = new Array<number[]>(m)
+  for (let i = 0; i < m; i++) rows[i] = zeros(n)
+  return rows
+}
 export function normalize(xs: number[]) {
   const total = sum(xs)
   return total ? xs.map((x) => x / total) : zeros(xs.length)
@@ -85,7 +89,9 @@ export function consensusThreshold(weights: number[], stakes: number[], kappa: n
     .map((_, i) => i)
     .filter((i) => stakes[i] > 0)
     .sort((a, b) => weights[b] - weights[a])
-  const target = kappa * sum(stakes)
+  return supportedWeight(weights, stakes, order, kappa * sum(stakes))
+}
+function supportedWeight(weights: number[], stakes: number[], order: number[], target: number) {
   let support = 0
   for (const i of order) {
     support += stakes[i]
@@ -101,11 +107,6 @@ export function liquidAlpha(weight: number, previous: number, threshold: number,
   return Math.max(c.alpha_low, Math.min(c.alpha_high, value))
 }
 
-function columnsNormalized(values: Matrix) {
-  const totals = zeros(values[0].length)
-  for (const row of values) for (let j = 0; j < totals.length; j++) totals[j] += row[j]
-  return values.map((row) => row.map((v, j) => (totals[j] ? v / totals[j] : 0)))
-}
 export interface EpochInput {
   stake: number[]
   weights: Matrix
@@ -129,49 +130,24 @@ export function epoch({ stake, weights, previous, reset = [] }: EpochInput, c: C
     (previous.length !== m || !previous.every((row) => row.length === n && row.every(validMass)))
   )
     throw Error('Invalid prior bonds')
-  const s = normalize(stake),
-    w = weights.map(normalize)
-  const threshold = zeros(n).map((_, j) =>
-    consensusThreshold(
-      w.map((row) => row[j]),
-      stake,
-      c.kappa,
-    ),
-  )
-  const clipped = w.map((row) => row.map((v, j) => Math.min(v, threshold[j])))
-  const prerank = zeros(n),
-    rank = zeros(n)
-  for (let i = 0; i < m; i++)
-    for (let j = 0; j < n; j++) {
-      prerank[j] += s[i] * w[i][j]
-      rank[j] += s[i] * clipped[i][j]
-    }
+  const prepared = prepareWeights(stake, weights)
+  const scores = scoreEpoch(prepared, c.kappa)
+  const { clipped, threshold, rank, incentive, delta } = scores
+  const alpha = matrix(m, n)
+  const { state, bonds, validatorBondShare, dividends } = advanceBonds(scores, c, previous, reset, alpha)
+  const s = prepared.stake,
+    w = prepared.weights
+  const prerank = zeros(n)
+  for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) prerank[j] += s[i] * w[i][j]
   const trust = rank.map((r, j) => (prerank[j] ? r / prerank[j] : 0))
   const consensus = trust.map((t) => sigmoid(10 * (t - c.kappa)))
-  const incentive = allocation(rank)
-  const delta = columnsNormalized(clipped.map((row, i) => row.map((v) => v * s[i])))
-  const prior = previous ?? matrix(m, n)
-  const alpha = matrix(m, n)
-  const next = clipped.map((row, i) =>
-    row.map((weight, j) => {
-      const old = reset.includes(j) ? 0 : prior[i][j]
-      const a = c.liquid_alpha_enabled
-        ? liquidAlpha(weight, old, threshold[j], c)
-        : 1 - c.bonds_moving_avg / 1e6
-      alpha[i][j] = a
-      return (1 - a) * old + a * (c.liquid_alpha_enabled ? weight : delta[i][j])
-    }),
-  )
-  // Yuma3 stores raw EMA weights. The stake factor is applied after column normalization.
-  const bonds = columnsNormalized(next)
   const validatorTrust = clipped.map(sum)
-  const validatorBondShare = bonds.map((row) => sum(row.map((v, j) => v * incentive[j])))
-  const dividends = allocation(
-    validatorBondShare.map((v, i) => v * (c.liquid_alpha_enabled ? s[i] : 1)),
-    s,
-  )
-  const minerEmission = incentive.map((x) => c.epoch_emission * 0.41 * x)
-  const validatorEmission = dividends.map((x) => c.epoch_emission * 0.41 * x)
+  // Keep reference scores zero when no weight survives. The scenario budget has
+  // separately defined fallback recipients so its two pools remain conserved.
+  const minerPool = sum(incentive) ? incentive : allocation(rank)
+  const validatorPool = sum(dividends) ? dividends : allocation(dividends, s)
+  const minerEmission = minerPool.map((x) => c.epoch_emission * 0.41 * x)
+  const validatorEmission = validatorPool.map((x) => c.epoch_emission * 0.41 * x)
   return {
     stake: s,
     weights: w,
@@ -185,7 +161,7 @@ export function epoch({ stake, weights, previous, reset = [] }: EpochInput, c: C
     delta,
     alpha,
     bonds,
-    state: c.liquid_alpha_enabled ? next : bonds,
+    state,
     validatorTrust,
     validatorBondShare,
     dividends,
@@ -193,6 +169,75 @@ export function epoch({ stake, weights, previous, reset = [] }: EpochInput, c: C
     validatorEmission,
     ownerEmission: c.epoch_emission * 0.18,
   }
+}
+// A lag fixes the submitted observations. Reuse their order when sweeping κ.
+export function prepareWeights(rawStake: number[], rawWeights: Matrix) {
+  const weights = rawWeights.map(normalize)
+  const active = rawStake.flatMap((s, i) => (s > 0 ? [i] : []))
+  const columns = weights[0].map((_, j) => {
+    const values = weights.map((row) => row[j])
+    const order = [...active].sort((a, b) => values[b] - values[a])
+    return { values, order }
+  })
+  return { stake: normalize(rawStake), rawStake, total: sum(rawStake), weights, columns }
+}
+
+export function scoreEpoch(frame: ReturnType<typeof prepareWeights>, kappa: number) {
+  const { stake, weights } = frame
+  const m = stake.length,
+    n = frame.columns.length
+  const threshold = frame.columns.map(({ values, order }) =>
+    supportedWeight(values, frame.rawStake, order, kappa * frame.total),
+  )
+  const clipped = matrix(m, n),
+    delta = matrix(m, n),
+    rank = zeros(n)
+  for (let i = 0; i < m; i++) {
+    for (let j = 0; j < n; j++) {
+      clipped[i][j] = Math.min(weights[i][j], threshold[j])
+      delta[i][j] = stake[i] * clipped[i][j]
+      rank[j] += delta[i][j]
+    }
+  }
+  for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) if (rank[j]) delta[i][j] /= rank[j]
+  return { stake, threshold, clipped, delta, rank, incentive: normalize(rank) }
+}
+
+export function advanceBonds(
+  scores: ReturnType<typeof scoreEpoch>,
+  c: Config,
+  previous?: Matrix,
+  reset: number[] = [],
+  alpha?: Matrix,
+) {
+  const { clipped, threshold, delta, stake, incentive } = scores
+  const m = stake.length,
+    n = threshold.length
+  const next = matrix(m, n),
+    columnTotals = zeros(n)
+  // Full clipping makes every buy gap zero.
+  const baseAlpha = c.liquid_alpha_enabled ? liquidAlpha(0, 0, 0, c) : 1 - c.bonds_moving_avg / 1e6
+  for (let i = 0; i < m; i++) {
+    for (let j = 0; j < n; j++) {
+      const weight = clipped[i][j]
+      const old = reset.length && reset.includes(j) ? 0 : (previous?.[i][j] ?? 0)
+      if (!alpha && weight === 0 && old === 0) continue
+      const a = c.liquid_alpha_enabled && old > weight ? liquidAlpha(weight, old, threshold[j], c) : baseAlpha
+      if (alpha) alpha[i][j] = a
+      next[i][j] = (1 - a) * old + a * (c.liquid_alpha_enabled ? weight : delta[i][j])
+      columnTotals[j] += next[i][j]
+    }
+  }
+  const bonds = c.liquid_alpha_enabled ? matrix(m, n) : next
+  const validatorBondShare = zeros(m)
+  for (let i = 0; i < m; i++) {
+    for (let j = 0; j < n; j++) {
+      if (columnTotals[j]) bonds[i][j] = next[i][j] / columnTotals[j]
+      validatorBondShare[i] += bonds[i][j] * incentive[j]
+    }
+  }
+  const dividends = normalize(validatorBondShare.map((v, i) => v * (c.liquid_alpha_enabled ? stake[i] : 1)))
+  return { dividends, bonds, state: next, validatorBondShare }
 }
 export type Epoch = ReturnType<typeof epoch>
 function validMass(x: number) {

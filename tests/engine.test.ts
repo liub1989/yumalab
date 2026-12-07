@@ -37,8 +37,8 @@ function verify(e: Epoch, budget: number) {
   near(sum(e.minerEmission), 0.41 * budget)
   near(sum(e.validatorEmission), 0.41 * budget)
   near(sum(e.minerEmission) + sum(e.validatorEmission) + e.ownerEmission, budget)
-  near(sum(e.incentive), 1)
-  near(sum(e.dividends), 1)
+  near(sum(e.incentive), sum(e.rank) > 0 ? 1 : 0)
+  near(sum(e.dividends), e.validatorBondShare.some((v, i) => v > 0 && e.stake[i] > 0) ? 1 : 0)
   for (const arr of Object.values(e))
     for (const x of [arr].flat(3) as number[]) {
       if (!Number.isFinite(x) || x < 0) throw Error('Invalid epoch value ' + x)
@@ -139,14 +139,15 @@ describe('Subtensor reference vectors', () => {
       },
       defaults,
     )
-    expect(e.incentive).toEqual([0.5, 0.5])
-    near(e.dividends[0], 2 / 3)
+    expect(e.incentive).toEqual([0, 0])
+    near(e.validatorEmission[0], 41 * 2 / 3)
     verify(e, 100)
   })
   it('conserves both pools with zero total stake', () => {
     const e = epoch({ ...basic, stake: [0, 0] }, defaults)
     verify(e, 100)
-    expect(e.dividends).toEqual([0.5, 0.5])
+    expect(e.dividends).toEqual([0, 0])
+    expect(e.validatorEmission).toEqual([20.5, 20.5])
   })
   it('excludes a zero-stake validator from payouts', () =>
     expect(epoch({ ...basic, stake: [0, 1] }, defaults).dividends[0]).toBe(0))

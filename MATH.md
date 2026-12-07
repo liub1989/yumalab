@@ -57,7 +57,7 @@ With full clipping, a buy gap is zero and a sell gap can be positive. Stake ente
 
 ### Payout and zero-mass cases
 
-For budget $E$, pay $0.41 E I_j$ to each miner, $0.41 E D_i$ to each validator and $0.18 E$ to the owner. An all-zero rank vector splits the miner pool uniformly. With zero dividend mass, allocate by stake, or uniformly across validators if all stakes are zero. These explicit laboratory fallbacks preserve both pools during adversarial edge cases. Zero emission produces zero transfers. All-zero columns carry zero normalized bond mass.
+For nonzero score mass and budget $E$, pay $0.41 E I_j$ to each miner, $0.41 E D_i$ to each validator and $0.18 E$ to the owner. The exposed `incentive` and `dividends` vectors retain zero scores on zero mass. Pool settlement handles that case separately. An all-zero rank vector splits the lab miner pool uniformly. With zero dividend mass, allocate by stake, or uniformly across validators if all stakes are zero. These explicit laboratory fallbacks preserve both pools during adversarial edge cases. Zero emission produces zero transfers. From a cold start, a column with no weight carries zero bond mass. Outstanding bonds on a dormant miner can persist until a reset.
 
 ## Experiment design
 
@@ -97,6 +97,14 @@ Seed 52 is an illustrative copying fixture chosen to expose the difference betwe
 
 The chart’s trailing five-epoch mean is a display option. Policy evaluates the full-run metrics. A maximum or minimum in a policy key sets an inclusive bound on the aggregated metric. A scenario passes when every applicable rule passes. The suite passes when every scenario passes. The classic and defended variants share rank equations, so changing only the EMA cannot affect miner incentive with identical weights.
 
+## Safety frontier
+
+For each of eight κ values (0.30 through 0.65 in steps of 0.05) and six extra reveal lags (0 through 5), replay the active scenario over the first `min(epochs, 60)` epochs. The honest reference uses the vulnerable κ exactly as in the lab. Each lag fixes the submitted rows and their order statistics. Each κ independently sets the clipping thresholds, and each cell advances its own bond history from zero. Scenarios without copying validators are invariant to lag.
+
+`copierAdvantage` is the mean of defined epoch ratios used by the policy. `worstCopierAdvantage` is the largest defined epoch ratio. Both are null for scenarios without a copier or stale observer. `attackerCapture` and `honestMinerRetention` use the full-run aggregations above. The same inclusive policy evaluator supplies each cell’s checks and verdict. The grid exports unrounded numbers. Displayed tooltips round ratios to two decimals and percentages to one.
+
+Among passing cells, minimize lag first and then the absolute distance of κ from 0.50. A remaining tie goes to the smaller κ. This point is Pareto-optimal in those two friction costs because no passing cell can improve one without worsening the other. An empty feasible set yields a null recommendation. A passing cell describes compliance for the active scenario, seed, horizon and policy.
+
 ## Snapshot replay
 
 The parser accepts one row per UID with dense weights in UID-array order, sparse `[destination_uid, weight]` pairs, or an empty row. Numeric strings are accepted. Unknown destinations, duplicate UIDs, malformed rows and nonfinite or negative numbers produce input errors. Supported files contain 1–1,024 UIDs. Embedded `incentive`, `dividends`, `trust` and `consensus` are preserved as supplied. A validator permit vector, if present, governs inclusion in the replay. Otherwise positive outgoing weight and positive stake identify an evaluator.
@@ -106,3 +114,16 @@ Stake statistics include all UIDs. For a requested final copier fraction $p$, ad
 ## Verification
 
 The test suite checks stake-support ties, asymmetric κ, raw liquid carry, reset columns, a hand-computed classic EMA, strict-majority concentration, pathological zero inputs and 600 seeded networks. It checks both pools and total emission to absolute error below $10^{-9}$ at each epoch of every shipped scenario and variant. Seeded cosine and sigmoid use a common range-reduced series implementation because JavaScript engines may approximate transcendental functions differently. Variation across native functions is tested within floating-point tolerances. Playwright compares downloaded files byte-for-byte against a fresh Node CLI execution.
+
+### Subtensor parity vectors
+
+The parity suite pins specific behaviors at commit `3efc1d78cd9f64f8e27a40cada82669295782f5f`. The TypeScript suite executes vectors derived from the pinned Rust source. [Parity tests](tests/subtensor-parity.test.ts)
+
+| Operation | Reference vector and scope |
+| --- | --- |
+| Integer weights | Max-scale the submitted row to 65,535, round to u16, then normalize by its integer sum. Five positive-mass rows include zeros, the largest u16 and a lossy decimal example. Tests re-encode each normalized row to the same integer vector, bound error against the original proportions below 1e-4 and compare each decoded fraction with independently truncated I32F32 division within one fractional bit. |
+| Median tie | For scores 0.8 and 0.2 supported by equal positive stakes, the reference partition advances to the upper score on equality. Exact mathematical κ = 0.5 selects 0.8 in either input order. Adding one I32F32 unit to κ selects 0.2. A stored u16 κ is divided by 65,535, so the exact tie is a function-level boundary between the two nearest encoded parameters. |
+| Empty and dormant rows | For two empty rows and stake [1, 3], both Yuma paths yield zero ranks, incentive, bonds and dividend scores. The reference’s zero combined-emission branch directs validator shares by eligible stake with an inactive-stake fallback. The lab has a single supplied stake vector and a fixed 41/41/18 budget. Its validator transfers are [10.25, 30.75] and miner transfers [20.5, 20.5] at budget 100. With one validator submitting [3, 1, 0], miner incentive is [0.75, 0.25, 0] and dividend is [1]. The empty row in an otherwise active network earns zero from a cold start. |
+| Liquid Alpha | 1,000 seeded triples vary the weight, previous raw bond, consensus and ordered bounds. Each sample checks the appropriate buy/sell branch against an independent exponential, bounds at two slopes, and a larger same-branch gap. Increasing steepness lowers alpha below gap 0.5 and raises it above 0.5. Additional vectors cover the midpoint, flat and saturated slopes and equal bounds. Runtime fixed-point exponentiation, configuration admission rules and the empty-consensus fallback are outside this comparison. |
+
+The runtime decodes integer rows, applies eligibility masks and normalizes surviving weights. The epoch solver accepts already eligible rows. Tests exercise the sparse Yuma path and its alpha helper. Null consensus, account registration, on-chain masking, integer emission settlement and end-to-end chain replay remain outside the tested scope. [Weight decoding](https://github.com/opentensor/subtensor/blob/3efc1d78cd9f64f8e27a40cada82669295782f5f/pallets/subtensor/src/epoch/run_epoch.rs#L1354) · [Row normalization and median](https://github.com/opentensor/subtensor/blob/3efc1d78cd9f64f8e27a40cada82669295782f5f/pallets/subtensor/src/epoch/math.rs#L325) · [Zero-emission fallback](https://github.com/opentensor/subtensor/blob/3efc1d78cd9f64f8e27a40cada82669295782f5f/pallets/subtensor/src/epoch/run_epoch.rs#L1160)

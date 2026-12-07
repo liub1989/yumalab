@@ -14,6 +14,7 @@ Use Node.js 22 or later. From the repository root run
 npm ci
 npm run build
 npm run yumalab -- simulate --scenario weight-copying --compare-defense --out /tmp/copying.json
+npm run yumalab -- sweep --scenario weight-copying
 npm run yumalab -- audit --policy examples/policy.yaml --out /tmp/policy-audit.json
 npm run preview
 ```
@@ -34,8 +35,9 @@ npx --yes --package ./yumalab-1.0.0.tgz yumalab scenarios
 | `yumalab scenarios` | List all five deterministic experiments. |
 | `yumalab init ./my-subnet` | Create a starter subnet and policy without overwriting existing files. |
 | `yumalab simulate --scenario sybil-flood --config my-subnet/subnet.yaml --compare-defense --out run.json` | Print baseline, attack, defended and changes. Write all three trajectories and the Markdown report. |
+| `yumalab sweep --scenario weight-copying --policy my-subnet/policy.yaml --out frontier.json` | Print the 8×6 policy matrix and minimum-friction passing pair. Save all 48 cells to the named JSON. |
 | `yumalab audit --policy my-subnet/policy.yaml --out ci.json` | Evaluate all five candidate runs, print observed values, save JSON and Markdown. |
-| `yumalab inspect-snapshot examples/snapshots/sn19-vision-inference.json --copier-share 0.15 --out sn19.json` | Analyze stake concentration and replay a synthetic copier on the supplied topology. |
+| `yumalab inspect-snapshot examples/snapshots/finney-sn19.json --copier-share 0.15 --out sn19.json` | Analyze stake concentration and replay a synthetic copier on the supplied topology. |
 
 `node dist-cli/cli.js` and `npm run yumalab --` accept the same arguments. A subnet file beside the policy is loaded automatically. Explicit `--config` takes precedence. Flags override file entries. For example, append `--seed 7 --epochs 90 --kappa 0.55 --liquid-alpha-enabled false --commit-reveal-lag 0` to evaluate a different candidate. Config and policy files accept YAML or JSON. Compare the controls in [examples/subnet.yaml](examples/subnet.yaml) and [examples/policy.yaml](examples/policy.yaml).
 
@@ -47,6 +49,21 @@ Selecting another lab scenario loads its vulnerable settings. **Apply Recommende
 yumalab audit --policy examples/policy.yaml --config examples/subnet.yaml
 yumalab audit --policy examples/policy.yaml --config examples/vulnerable-subnet.yaml
 ```
+
+## Safety frontier
+
+Open **Safety Frontier** from the copying lab. Each cell applies the active policy to one κ and reveal lag on the same seeded workload. Hover or focus for mean copier yield, attacker capture, retention and verdict. Click a cell or press Enter to apply its κ, lag and bond mode to the lab curves. The outlined cell marks the lab’s current pair. The star marks the shortest passing lag, with κ closest to 0.50 at that lag.
+
+For the default 60-epoch copying fixture, 30 of 48 cells pass with classic bonds and 33 pass with Liquid Alpha. The recommended delay falls from two epochs at κ = 0.50 to one at κ = 0.35. Each sweep uses the active scenario and up to 60 epochs. Both horizons appear in the UI when the lab runs longer. [Frontier equations and selection rule](MATH.md#safety-frontier)
+
+```sh
+yumalab sweep --scenario weight-copying --liquid-alpha-enabled false
+yumalab sweep --scenario weight-copying --policy examples/policy.yaml --out /tmp/frontier.json
+```
+
+A sweep writes a file only with `--out`. It exits 0 for a completed grid, including a grid with no passing cell. The `recommended` JSON field is then null. Use `audit` for a CI exit code based on policy.
+
+![Safety frontier for the copying fixture](evidence/desktop-frontier.png)
 
 ## CI policy
 
@@ -68,7 +85,23 @@ The copier ceiling applies to copying and custom fixtures. The Sybil ceiling app
 
 ## Snapshot audit
 
-Choose either bundled fixture or upload your own JSON. The workbench processes it locally. Supply `netuid`, `block`, `uids`, `stake`, `weights`, `incentive`, `dividends`, `trust` and `consensus`. Dense weight rows follow UID-array order. Sparse rows refer to destination UID explicitly. The parser accepts an optional boolean `validator_permit` array and validates dimensions. Both packaged fixtures are synthetic and use anonymized topology in the documented metagraph format. They contain illustrative block numbers.
+Snapshot Audit opens on **Finney Mainnet SN1**. The two archived blocks have 256 registered UIDs each. Choose SN19, either of the two synthetic examples, or a local metagraph upload from **Snapshot source**.
+
+| Preset | Block and UTC date | Weight rows stored | JSON bytes |
+| --- | --- | --- | ---: |
+| Finney SN1 | 360,000 · 2023-05-09 | All 4,810 positive links | 74,592 |
+| Finney SN19 | 4,500,000 · 2024-12-17 | All 6,400 positive links from permitted validators | 92,231 |
+
+Both files came from Finney archival RPC on 2026-12-07. They include the block hash, block time, capture time, SDK, endpoint and weight scope. These pre-dTAO blocks expose historical TAO stake for each registered UID. SN19 also had 8,507 links from non-permitted rows, which the export omits. The capturer resolves stake in memory and exports numeric UIDs, integer weight pairs and numeric metagraph vectors. Reproduce the captures with Python and `bittensor==10.5.0`. [Capturer](examples/capture-finney.py) · [SN1 data](examples/snapshots/finney-sn1.json) · [SN19 data](examples/snapshots/finney-sn19.json)
+
+```sh
+python examples/capture-finney.py --netuid 1 --block 360000 --out /tmp/finney
+python examples/capture-finney.py --netuid 19 --block 4500000 --out /tmp/finney
+```
+
+The heatmap ranks permitted positive-stake validators by stake and destinations by incoming stake-weighted, row-normalized weight. Color is relative to each validator’s largest weight. Hover a cell for its source, destination and normalized weight. The sixteen-epoch copier replay uses all eligible validators and destinations.
+
+For an upload, supply `netuid`, `block`, `uids`, `stake`, `weights`, `incentive`, `dividends`, `trust` and `consensus`. Dense rows follow UID-array order. Sparse rows use `[destination_uid, weight]` pairs. An optional boolean `validator_permit` vector selects eligible validators. The browser processes uploads locally.
 
 ### Export from live Bittensor subnet
 
@@ -126,7 +159,7 @@ npm run build
 npm run preview
 ```
 
-Playwright requires the Chromium revision selected by the lockfile. Check `~/.cache/ms-playwright` first. If the matching browser is absent, run `npx playwright install chromium`. E2E tests use a production preview server, check three viewport sizes, compare browser downloads against CLI bytes and save five screenshots under `evidence/`. [Mobile view](evidence/mobile-lab.png) · [Collusion defense](evidence/desktop-collusion.png) · [Pass 2 verification](CODEX_PASS2_REPORT.md)
+Playwright requires the Chromium revision selected by the lockfile. Check `~/.cache/ms-playwright` first. If the matching browser is absent, run `npx playwright install chromium`. E2E tests use a production preview server, check three viewport sizes, compare browser downloads against CLI bytes and save six screenshots under `evidence/`. [Mobile view](evidence/mobile-lab.png) · [Collusion defense](evidence/desktop-collusion.png) · [Pass 3 verification](CODEX_PASS3_REPORT.md)
 
 Serve the contents of `dist/` on a static host. The bundle uses relative asset URLs and hash navigation for nested GitHub Pages paths. The release ZIP has `index.html` at its root for Cloudflare Pages direct upload. Local preview requires no external service.
 

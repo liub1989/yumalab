@@ -1634,3 +1634,27 @@ details[open] summary .icon {
     display: none;
   }
 }
+
+.heat-row { grid-template-columns: 34px repeat(var(--cols), minmax(0,1fr)); gap: 2px; margin-bottom: 2px; }
+.heat-row span { height: 13px; }
+.heat-axis b { text-align: center; font: 10px/1.5 var(--mono); }
+.heat-axis b:first-child { text-align: left; }
+.snap-charts .bars { display: grid; gap: 4px; }
+@media (max-width: 1240px) {
+  .heat-axis b:not(:first-child) { writing-mode: vertical-rl; justify-self: center; }
+}
+.nav-compact { display: none; }
+@media (max-width: 600px) {
+  .nav-full { display: none; }
+  .nav-compact { display: inline; }
+}
+@media (min-width: 1051px) {
+  .workbench:has(.snapshot-kpis) { padding-top: 18px; }
+  .snapshot-kpis { margin-bottom: 12px; }
+  .snapshot-kpis .kpi { padding-block: 12px; }
+  .snap-charts .heat-row b { line-height: 13px; }
+  .injection { display: grid; grid-template-columns: 1fr 1.2fr; align-items: center; margin-top: 12px; }
+  .injection .panel-heading > .icon { display: none; }
+  .injection-values { padding: 12px 16px; }
+  .injection .small-note { grid-column: 1 / -1; }
+}

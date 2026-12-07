@@ -15,12 +15,14 @@ import {
   simulationMarkdown,
   decimal,
 } from './engine/audit.js'
+import { kappas, lags, sweep } from './engine/frontier.js'
 import { analyzeSnapshot, parseSnapshot } from './engine/snapshot.js'
 
 const usage = `YumaLab 1.0   ·   Offline incentive workbench
 
   yumalab scenarios
   yumalab simulate --scenario weight-copying [--compare-defense] [--config subnet.yaml] [--out report.json]
+  yumalab sweep --scenario weight-copying [--policy policy.yaml] [--out frontier.json]
   yumalab audit --policy policy.yaml [--config subnet.yaml] [--out audit.json]
   yumalab init [directory]
   yumalab inspect-snapshot metagraph.json [--copier-share 0.15] [--out snapshot-audit.json]
@@ -53,7 +55,7 @@ function main(argv: string[]) {
     Object.fromEntries(names.map((name) => [name, { type: 'string' as const }]))
   const parameterNames = Object.keys(defaults).map((k) => k.replaceAll('_', '-'))
   const options =
-    sub === 'simulate' || sub === 'audit'
+    sub === 'simulate' || sub === 'audit' || sub === 'sweep'
       ? {
           ...strings([
             'config',
@@ -62,7 +64,7 @@ function main(argv: string[]) {
             'policy-json',
             ...parameterNames,
             'commit-reveal-weights-interval',
-            ...(sub === 'simulate' ? ['scenario'] : []),
+            ...(sub !== 'audit' ? ['scenario'] : []),
           ]),
           ...(sub === 'simulate' ? { 'compare-defense': { type: 'boolean' as const } } : {}),
         }
@@ -131,12 +133,12 @@ function main(argv: string[]) {
     }
     return 0
   }
-  if (sub !== 'simulate' && sub !== 'audit') throw Error('Unknown command: ' + sub)
+  if (sub !== 'simulate' && sub !== 'audit' && sub !== 'sweep') throw Error('Unknown command: ' + sub)
   const id = (flags.scenario ?? 'weight-copying') as ScenarioId
   if (!scenarioIds.includes(id)) throw Error('Unknown scenario: ' + id)
   const adjacent = join(dirname(flags.policy ?? '.'), 'subnet.yaml')
   const path = flags.config ?? (existsSync(adjacent) ? adjacent : undefined)
-  const base = path ? config(read(path)) : sub === 'simulate' ? presetConfig(id, 'recommended') : config()
+  const base = path ? config(read(path)) : sub !== 'audit' ? presetConfig(id, 'recommended') : config()
   const overrides: Record<string, unknown> = {}
   for (const key of [...parameterNames, 'commit-reveal-weights-interval'])
     if (flags[key] !== undefined) {
@@ -155,6 +157,24 @@ function main(argv: string[]) {
       : sub === 'audit' && existsSync('policy.yaml')
         ? policy(read('policy.yaml'))
         : starterPolicy
+  if (sub === 'sweep') {
+    const frontier = sweep(id, params, rules)
+    console.log(
+      `${scenarios[id].name} · ${frontier.config.epochs} epochs · seed ${params.seed} · Liquid Alpha ${params.liquid_alpha_enabled ? 'ON' : 'OFF'}`,
+    )
+    console.log('κ / lag  ' + lags.map((lag) => String(lag).padStart(4)).join('  '))
+    for (const kappa of kappas) {
+      const row = frontier.cells.filter((c) => c.kappa === kappa)
+      console.log(kappa.toFixed(2).padEnd(9) + row.map((c) => (c.policyPass ? 'PASS' : 'FAIL')).join('  '))
+    }
+    const best = frontier.recommended
+    console.log(best ? `Recommended κ ${best.kappa.toFixed(2)} · lag ${best.lag} ep` : 'No passing cell')
+    if (flags.out !== undefined) {
+      mkdirSync(dirname(resolve(flags.out)), { recursive: true })
+      writeFileSync(flags.out, JSON.stringify(frontier, null, 2) + '\n')
+    }
+    return 0
+  }
   if (sub === 'audit') {
     const result = audit(params, rules)
     for (const row of result.scenarios)
